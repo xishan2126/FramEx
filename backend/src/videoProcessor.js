@@ -49,19 +49,20 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile) {
     cookiesArg = `--cookies "${path.join(process.cwd(), 'cookies.txt')}"`;
   }
 
-  // Extractor client strategies prioritizing iOS and Android app clients to bypass YouTube bot detection on cloud IPs
+  // Extractor client strategies prioritizing tv_embedded and android_embedded which bypass YouTube bot detection on cloud IPs without PO tokens
   const clientStrategies = [
-    '--extractor-args "youtube:player_client=ios"',
-    '--extractor-args "youtube:player_client=android"',
-    '--extractor-args "youtube:player_client=mweb"',
-    '--extractor-args "youtube:player_client=tv,android_embedded"',
-    '--extractor-args "youtube:player_client=ios,android,mweb"'
+    '--extractor-args "youtube:player_client=tv_embedded"',
+    '--extractor-args "youtube:player_client=android_embedded"',
+    '--extractor-args "youtube:player_client=tv_embedded,android_embedded"',
+    '--extractor-args "youtube:player_client=tv,mweb"'
   ];
 
   const formatSpecs = [
+    'b/best/bestvideo+bestaudio',
     'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
-    'b[ext=mp4]/best[ext=mp4]/b/best'
+    'b[ext=mp4]/best[ext=mp4]'
   ];
+
 
   const userAgent = '--user-agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1"';
   const commonFlags = `--no-check-certificates --geo-bypass --add-header "Accept-Language: en-US,en;q=0.9" ${cookiesArg}`;
