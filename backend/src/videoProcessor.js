@@ -58,24 +58,33 @@ async function mapConcurrent(items, limit, fn) {
 async function resolveStreamUrl(youtubeUrl, jobDir) {
   const ffmpegDir = path.dirname(ffmpegPath);
 
-  // Cookies support for authenticated videos
+  // Cookies support — REQUIRED for datacenter IPs to pass YouTube bot detection
   let cookiesArg = '';
   if (process.env.YOUTUBE_COOKIES) {
     const cookiesPath = path.join(jobDir, 'cookies.txt');
     fs.writeFileSync(cookiesPath, process.env.YOUTUBE_COOKIES, 'utf-8');
     cookiesArg = `--cookies "${cookiesPath}"`;
+    console.log('[resolveStreamUrl] Using YOUTUBE_COOKIES from environment');
+  } else {
+    console.warn('[resolveStreamUrl] WARNING: No YOUTUBE_COOKIES set. Datacenter IPs will likely be blocked by YouTube.');
   }
 
-  // Ordered client strategies: tv_embedded and android_embedded bypass bot-check on datacenter IPs
+  // All known client strategies that can bypass YouTube bot check (with cookies: all work; without: only embedded may work)
   const strategies = [
+    // With cookies these all work — try every combo
     { client: 'tv_embedded',      fmt: 'b[height<=720]/b/best' },
     { client: 'android_embedded', fmt: 'b[height<=720]/b/best' },
     { client: 'tv_embedded',      fmt: 'b/best' },
     { client: 'android_embedded', fmt: 'b/best' },
+    { client: 'tv',               fmt: 'b[height<=720]/b/best' },
+    { client: 'android',          fmt: 'b[height<=720]/b/best' },
+    { client: 'mweb',             fmt: 'b[height<=720]/b/best' },
+    { client: 'web',              fmt: 'b[height<=720]/b/best' },
   ];
 
   const exes = ['yt-dlp', 'python3 -m yt_dlp', 'python -m yt_dlp'];
   const baseFlags = `--no-check-certificates --geo-bypass --no-playlist ${cookiesArg}`;
+
 
   for (const { client, fmt } of strategies) {
     for (const exe of exes) {
@@ -177,11 +186,20 @@ export async function processExtractionJob(jobId, tempBaseDir) {
     const streamInfo = await resolveStreamUrl(job.config.youtubeUrl, jobDir);
 
     if (!streamInfo) {
-      throw new Error(
-        'Could not access this YouTube video. YouTube may be blocking datacenter access for this video. ' +
-        'Try a different video, or contact support.'
-      );
+      const hasCookies = !!process.env.YOUTUBE_COOKIES;
+      if (hasCookies) {
+        throw new Error(
+          'YouTube blocked access even with cookies. Your cookies may be expired. ' +
+          'Please export fresh YouTube cookies from your browser and update the YOUTUBE_COOKIES environment variable in Render.'
+        );
+      } else {
+        throw new Error(
+          'YouTube is blocking this server\'s IP. To fix this: go to your Render dashboard → Environment → add variable YOUTUBE_COOKIES with your YouTube browser cookies in Netscape format. ' +
+          'See README for step-by-step instructions.'
+        );
+      }
     }
+
 
     const { streamUrl, title, duration, resolution, httpHeaders } = streamInfo;
     const meta = { title, duration, resolution };

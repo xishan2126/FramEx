@@ -103,8 +103,34 @@ Access the app at `http://localhost:5000`.
    npm start
    ```
 
+## 🍪 Required: YouTube Cookies for Cloud Hosting (Render/Railway/Docker)
+
+YouTube blocks datacenter server IPs from downloading videos unless a valid logged-in cookie session is provided. **This is required for the app to work on Render.**
+
+### How to Export Your YouTube Cookies (5 minutes):
+
+1. **Install the browser extension**: [Get cookies.txt LOCALLY](https://chrome.google.com/webstore/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc) (Chrome) or [cookies.txt](https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/) (Firefox).
+
+2. **Go to [youtube.com](https://www.youtube.com)** and make sure you are **signed in** to your Google account.
+
+3. Click the extension icon → **Export cookies for youtube.com** → saves a `cookies.txt` file.
+
+4. Open `cookies.txt` in a text editor and **copy all the text** (it starts with `# Netscape HTTP Cookie File`).
+
+5. **Add to Render**:
+   - Go to your [Render Dashboard](https://dashboard.render.com) → **framex** service.
+   - Click **Environment** tab → **Add Environment Variable**.
+   - **Key**: `YOUTUBE_COOKIES`
+   - **Value**: paste the full contents of `cookies.txt`
+   - Click **Save Changes** → Render will automatically redeploy.
+
+6. **Test** at [https://framexp.netlify.app](https://framexp.netlify.app) — extraction will now work instantly! ✅
+
+> **Note**: Cookies expire after some time. If extraction stops working, repeat this process to get fresh cookies.
+
 ---
 
 ## 📄 License
 
 MIT License — free for personal and commercial reference work.
+
