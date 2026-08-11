@@ -7,6 +7,8 @@ import FrameGallery from './components/FrameGallery.jsx';
 import LightboxModal from './components/LightboxModal.jsx';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 
+import { getApiUrl } from './config.js';
+
 export default function App() {
   const [url, setUrl] = useState('');
   const [urlError, setUrlError] = useState('');
@@ -46,7 +48,7 @@ export default function App() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/validate-url', {
+      const res = await fetch(getApiUrl('/api/validate-url'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ youtubeUrl: url })
@@ -74,7 +76,7 @@ export default function App() {
     setErrorMessage('');
 
     try {
-      const res = await fetch('/api/extract', {
+      const res = await fetch(getApiUrl('/api/extract'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...config, youtubeUrl: url })
@@ -105,10 +107,22 @@ export default function App() {
 
     pollIntervalRef.current = setInterval(async () => {
       try {
-        const res = await fetch(`/api/jobs/${jobId}`);
+        const res = await fetch(getApiUrl(`/api/jobs/${jobId}`));
         if (!res.ok) return;
 
-        const job = await res.json();
+        const rawJob = await res.json();
+        
+        // Ensure image and download URLs resolve with API host if needed
+        const job = {
+          ...rawJob,
+          downloadUrl: getApiUrl(rawJob.downloadUrl),
+          frames: (rawJob.frames || []).map(f => ({
+            ...f,
+            thumbUrl: getApiUrl(f.thumbUrl),
+            fullUrl: getApiUrl(f.fullUrl)
+          }))
+        };
+
         setJobData(job);
 
         if (job.status === 'completed') {
