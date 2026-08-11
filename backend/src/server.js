@@ -40,6 +40,10 @@ if (fs.existsSync(frontendDist)) {
 
 const HOST = process.env.HOST || '0.0.0.0';
 app.listen(PORT, HOST, () => {
-  console.log(`Frame Extractor running at http://${HOST}:${PORT}`);
+  console.log(`===================================================`);
+  console.log(`  🚀 FrameEx is Live at: http://localhost:${PORT}`);
+  console.log(`  Press Ctrl + C to stop the app anytime.`);
+  console.log(`===================================================`);
 });
+
 
