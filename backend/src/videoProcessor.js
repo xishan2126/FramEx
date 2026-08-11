@@ -38,33 +38,54 @@ function runExec(cmdString, options = {}) {
 // Download YouTube video and metadata in a single fast pass using yt-dlp
 async function downloadVideoAndMetadata(url, jobDir, targetFile) {
   const ffmpegDir = path.dirname(ffmpegPath);
-  const formatSpec = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best';
+  const extractorArgs = '--extractor-args "youtube:player_client=android,mweb,web"';
+  const userAgent = '--user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"';
   
-  const cmdLine = `yt-dlp -N 4 --ffmpeg-location "${ffmpegDir}" -f "${formatSpec}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
-  const pyCmdLine = `python -m yt_dlp -N 4 --ffmpeg-location "${ffmpegDir}" -f "${formatSpec}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
+  const formatSpecs = [
+    'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
+    'b[ext=mp4]/best[ext=mp4]/b/best'
+  ];
 
-  try {
-    await runExec(cmdLine);
-  } catch (err) {
-    try {
-      await runExec(pyCmdLine);
-    } catch (e) {
-      // ignore
+  const executables = ['yt-dlp', 'python3 -m yt_dlp', 'python -m yt_dlp'];
+  
+  let lastError = null;
+  let success = false;
+
+  for (const fmt of formatSpecs) {
+    if (success) break;
+    for (const exe of executables) {
+      const cmdLine = `${exe} -N 4 --ffmpeg-location "${ffmpegDir}" ${extractorArgs} ${userAgent} --no-check-certificates -f "${fmt}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
+      try {
+        console.log(`Executing download attempt: ${exe} with format "${fmt}"`);
+        await runExec(cmdLine);
+        if (fs.existsSync(targetFile)) {
+          success = true;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        console.warn(`Download attempt failed (${exe}, ${fmt}):`, err.message || err);
+      }
     }
   }
 
   // Fallback: search jobDir if targetFile was given a slightly different name
   if (!fs.existsSync(targetFile)) {
-    const files = fs.readdirSync(jobDir);
-    const videoCandidate = files.find(f => !f.endsWith('.zip') && !f.endsWith('.json') && fs.statSync(path.join(jobDir, f)).isFile());
-    if (videoCandidate) {
-      const actualPath = path.join(jobDir, videoCandidate);
-      fs.renameSync(actualPath, targetFile);
-    }
+    try {
+      const files = fs.readdirSync(jobDir);
+      const videoCandidate = files.find(f => !f.endsWith('.zip') && !f.endsWith('.json') && fs.statSync(path.join(jobDir, f)).isFile());
+      if (videoCandidate) {
+        const actualPath = path.join(jobDir, videoCandidate);
+        fs.renameSync(actualPath, targetFile);
+        success = true;
+      }
+    } catch (e) {}
   }
 
   if (!fs.existsSync(targetFile)) {
-    throw new Error('Could not download video. The video may be private, age-restricted, or unavailable.');
+    const detailMsg = lastError ? (lastError.message || String(lastError)) : '';
+    console.error(`Final download failure: ${detailMsg}`);
+    throw new Error(`Could not download video. The video may be private, age-restricted, or blocked by YouTube. ${detailMsg ? `(Error: ${detailMsg.slice(0, 150)})` : ''}`);
   }
 
   // Extract metadata directly from the generated .info.json file
@@ -84,6 +105,7 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile) {
 
   return meta;
 }
+
 
 // Parallel worker pool helper for high-speed multi-threading
 async function mapConcurrent(items, limit, fn) {

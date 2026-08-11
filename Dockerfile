@@ -2,7 +2,8 @@ FROM node:20-alpine
 
 # Install Python, FFmpeg, and yt-dlp for video processing capabilities
 RUN apk add --no-cache python3 py3-pip ffmpeg && \
-    pip install --no-cache-dir --break-system-packages yt-dlp
+    pip install --no-cache-dir --upgrade --break-system-packages yt-dlp
+
 
 WORKDIR /app
 
