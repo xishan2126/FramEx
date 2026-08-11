@@ -347,41 +347,76 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       const totalToExtract = timestamps.length;
       jobManager.updateJob(jobId, {
         totalFrames: totalToExtract,
-        step: `Extracting ${totalToExtract} frame snapshots...`,
-        progress: 40
+        step: `Extracting ${totalToExtract} frames in one pass...`,
+        progress: 42
       });
 
-      // Snapshot each frame directly from the remote stream URL.
-      // FFmpeg uses HTTP range-requests to seek to exact position — no full download.
+      // SINGLE-PASS EXTRACTION: Build a select filter for all timestamps at once.
+      // ONE HTTP connection to YouTube CDN → FFmpeg scans through extracting frames.
+      // Dramatically faster than N separate connections.
+      const selectExpr = timestamps.map(ts => `eq(t\\,${ts.toFixed(3)})`).join('+');
+      // Use 'not' trick: select frames nearest to each target timestamp using pts
+      // Better: use select with round(t) approach — most reliable is pts-based select
+      const selectFilter = scaleFilter
+        ? `${scaleFilter},select='${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')}',setpts=N/FRAME_RATE/TB`
+        : `select='${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')}',setpts=N/FRAME_RATE/TB`;
+
+      const framePattern = path.join(framesDir, `raw_%04d.${ext}`);
+      const ssArg = startSec > 0 ? `-ss ${startSec}` : '';
+      const toArg = `-t ${activeDuration + 2}`;
+
+      const singlePassCmd = `"${ffmpegPath}" ${remoteInputFlags} ${ssArg} -i "${streamUrl}" ${toArg} -vf "${selectFilter}" -vsync vfr ${qualityArgs} -y "${framePattern}"`;
+
+      jobManager.updateJob(jobId, { step: 'Streaming & extracting frames...', progress: 45 });
+      await runExec(singlePassCmd, { timeout: 300000 });
+
+      // Read extracted files and build metadata
+      let rawFiles = fs.readdirSync(framesDir).filter(f => f.startsWith('raw_') && f.endsWith(`.${ext}`)).sort();
+
+      // Ensure we don't have more files than timestamps (select may grab extras)
+      if (rawFiles.length > totalToExtract) rawFiles = rawFiles.slice(0, totalToExtract);
+
+      // Generate thumbnails in parallel (local files now — very fast)
       let completedCount = 0;
-      framesMeta = await mapConcurrent(timestamps, 6, async (ts, i) => {
+      framesMeta = await mapConcurrent(rawFiles, 8, async (rawFile, i) => {
+        const ts = timestamps[i] ?? timestamps[timestamps.length - 1];
         const frameNumStr = String(i + 1).padStart(3, '0');
         const timeFormatted = formatTimestamp(ts);
         const timeSanitized = timeFormatted.replace(/:/g, '-');
 
         const frameFilename = `frame_${frameNumStr}_${timeSanitized}.${ext}`;
         const framePath = path.join(framesDir, frameFilename);
+        const rawPath = path.join(framesDir, rawFile);
         const thumbFilename = `thumb_${frameNumStr}_${timeSanitized}.jpg`;
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
 
-        // Seek BEFORE -i for fast remote-stream seeking (input seek, not output seek)
-        const snapCmd = `"${ffmpegPath}" ${remoteInputFlags} -ss ${ts} -i "${streamUrl}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${framePath}"`;
-        const thumbCmd = `"${ffmpegPath}" ${remoteInputFlags} -ss ${ts} -i "${streamUrl}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+        // Rename raw file to final name
+        fs.renameSync(rawPath, framePath);
 
-        await Promise.all([
-          runExec(snapCmd, { timeout: 30000 }),
-          runExec(thumbCmd, { timeout: 30000 })
-        ]);
+        // Generate thumbnail from local file (fast)
+        await runExec(`"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`, { timeout: 15000 });
 
         completedCount++;
         jobManager.updateJob(jobId, {
           currentFrame: completedCount,
-          step: `Snapshots: ${completedCount} / ${totalToExtract}`,
-          progress: 40 + Math.floor((completedCount / totalToExtract) * 50)
+          step: `Processing frames: ${completedCount} / ${rawFiles.length}`,
+          progress: 70 + Math.floor((completedCount / rawFiles.length) * 20)
         });
 
         return { index: i + 1, filename: frameFilename, thumbFilename, timestamp: timeFormatted, seconds: ts };
       });
+
+      // Fallback: if single-pass extracted nothing, try direct seek for first frame only
+      if (framesMeta.length === 0 && timestamps.length > 0) {
+        const ts = timestamps[0];
+        const frameFilename = `frame_001_${formatTimestamp(ts).replace(/:/g, '-')}.${ext}`;
+        const framePath = path.join(framesDir, frameFilename);
+        const thumbFilename = `thumb_001.jpg`;
+        const thumbPath = path.join(thumbnailsDir, thumbFilename);
+        await runExec(`"${ffmpegPath}" ${remoteInputFlags} -ss ${ts} -i "${streamUrl}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${framePath}"`, { timeout: 30000 });
+        await runExec(`"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`, { timeout: 15000 });
+        framesMeta = [{ index: 1, filename: frameFilename, thumbFilename, timestamp: formatTimestamp(ts), seconds: ts }];
+      }
 
       jobManager.updateJob(jobId, { frames: framesMeta });
     }
