@@ -35,6 +35,58 @@ function runExec(cmdString, options = {}) {
   });
 }
 
+// Fetch direct YouTube video stream URL and metadata in ~1 second without downloading full MP4 file
+async function getDirectStreamAndMetadata(url, jobDir) {
+  const cookiesPath = path.join(jobDir, 'cookies.txt');
+  let cookiesArg = '';
+  if (process.env.YOUTUBE_COOKIES) {
+    fs.writeFileSync(cookiesPath, process.env.YOUTUBE_COOKIES, 'utf-8');
+    cookiesArg = `--cookies "${cookiesPath}"`;
+  } else if (fs.existsSync(path.join(process.cwd(), 'cookies.txt'))) {
+    cookiesArg = `--cookies "${path.join(process.cwd(), 'cookies.txt')}"`;
+  }
+
+  const clientStrategies = [
+    '--extractor-args "youtube:player_client=tv_embedded"',
+    '--extractor-args "youtube:player_client=android_embedded"',
+    '--extractor-args "youtube:player_client=tv,mweb"'
+  ];
+
+  const commonFlags = `--no-check-certificates --geo-bypass --add-header "Accept-Language: en-US,en;q=0.9" ${cookiesArg}`;
+  const executables = ['yt-dlp', 'python3 -m yt_dlp', 'python -m yt_dlp'];
+
+  for (const clientArg of clientStrategies) {
+    for (const exe of executables) {
+      try {
+        const cmd = `${exe} ${clientArg} ${commonFlags} -f "b[height<=1080]/best[height<=1080]/b/best" --dump-json --no-playlist "${url}"`;
+        const jsonRaw = await runExec(cmd, { timeout: 15000 });
+        const json = JSON.parse(jsonRaw);
+        
+        // Find best stream URL
+        let streamUrl = json.url;
+        if (!streamUrl && json.formats && json.formats.length > 0) {
+          const mp4s = json.formats.filter(f => f.url && (f.ext === 'mp4' || f.vcodec !== 'none'));
+          const best = mp4s[mp4s.length - 1] || json.formats[json.formats.length - 1];
+          streamUrl = best ? best.url : null;
+        }
+
+        if (streamUrl) {
+          return {
+            streamUrl,
+            title: json.title || 'YouTube Video',
+            duration: json.duration || 60,
+            resolution: `${json.width || 1920}x${json.height || 1080}`
+          };
+        }
+      } catch (e) {
+        console.warn(`Direct stream resolve attempt failed (${clientArg}):`, e.message || e);
+      }
+    }
+  }
+
+  return null;
+}
+
 // Download YouTube video and metadata in a single fast pass using yt-dlp
 async function downloadVideoAndMetadata(url, jobDir, targetFile, jobId) {
   const ffmpegDir = path.dirname(ffmpegPath);
@@ -136,7 +188,7 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile, jobId) {
   try {
     const jsonFiles = fs.readdirSync(jobDir).filter(f => f.endsWith('.json'));
     if (jsonFiles.length > 0) {
-      const raw = fs.readFileSync(path.join(jobDir, jsonFiles[0]), 'utf-8');
+      const raw = fs.readFileSync(path.join(jsonFiles[0]), 'utf-8');
       const json = JSON.parse(raw);
       meta = {
         title: json.title || 'YouTube Video',
@@ -186,14 +238,28 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       paths: { jobDir, videoFile, framesDir, thumbnailsDir, zipFile }
     });
 
-    // Step 2 & 3: Acquire Video & Metadata in 1 Single Pass
+    // Step 2: Acquire Video Metadata and Direct Stream URL (Instant Snapshot Pass)
     jobManager.updateJob(jobId, {
       status: 'downloading',
-      step: 'Downloading high-res video source...',
-      progress: 15
+      step: 'Fetching instant stream snapshots...',
+      progress: 20
     });
 
-    const meta = await downloadVideoAndMetadata(job.config.youtubeUrl, jobDir, videoFile, jobId);
+    let inputSource = videoFile;
+    let meta = null;
+
+    // Fast Pass: Attempt Instant Stream Snapshot Resolution (0s full download time!)
+    const directInfo = await getDirectStreamAndMetadata(job.config.youtubeUrl, jobDir);
+    if (directInfo && directInfo.streamUrl) {
+      console.log('Instant Direct Stream Resolution Succeeded! Extracting snapshots directly from remote stream.');
+      inputSource = directInfo.streamUrl;
+      meta = { title: directInfo.title, duration: directInfo.duration, resolution: directInfo.resolution };
+    } else {
+      console.log('Direct stream resolution unavailable, falling back to fast video stream download...');
+      meta = await downloadVideoAndMetadata(job.config.youtubeUrl, jobDir, videoFile, jobId);
+      inputSource = videoFile;
+    }
+
     
     // Check max duration (30 mins cap = 1800s)
     if (meta.duration > 1800 && !job.config.endTime) {
@@ -254,7 +320,7 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       const framePattern = path.join(framesDir, `scene_%03d.${ext}`);
 
       const timeRangeArgs = job.config.endTime ? `-ss ${startSec} -to ${endSec}` : `-ss ${startSec}`;
-      const ffmpegCmd = `"${ffmpegPath}" ${timeRangeArgs} -i "${videoFile}" -vf "${selectFilter}" -vsync vfr ${qualityArgs} -y "${framePattern}"`;
+      const ffmpegCmd = `"${ffmpegPath}" ${timeRangeArgs} -i "${inputSource}" -vf "${selectFilter}" -vsync vfr ${qualityArgs} -y "${framePattern}"`;
 
       await runExec(ffmpegCmd);
 
@@ -268,9 +334,10 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         const fallbackFilename = `scene_001.${ext}`;
         const fallbackPath = path.join(framesDir, fallbackFilename);
         const scaleOpt = scaleFilterStr ? `-vf "${scaleFilterStr.slice(0, -1)}"` : '';
-        await runExec(`"${ffmpegPath}" -ss ${startSec} -i "${videoFile}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${fallbackPath}"`);
+        await runExec(`"${ffmpegPath}" -ss ${startSec} -i "${inputSource}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${fallbackPath}"`);
         extractedFiles = [fallbackFilename];
       }
+
 
       // Cap at 500 frames max
       if (extractedFiles.length > 500) {
@@ -363,11 +430,12 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         const thumbFilename = `thumb_${frameNumStr}_${timeSanitized}.jpg`;
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
 
-        // Run full frame extraction and thumbnail extraction concurrently
+        // Run full frame extraction and thumbnail extraction concurrently directly from inputSource stream
         await Promise.all([
-          runExec(`"${ffmpegPath}" -ss ${ts} -i "${videoFile}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${framePath}"`),
-          runExec(`"${ffmpegPath}" -ss ${ts} -i "${videoFile}" -vframes 1 -vf "scale=400:-2" -q:v 5 -y "${thumbPath}"`)
+          runExec(`"${ffmpegPath}" -ss ${ts} -i "${inputSource}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${framePath}"`),
+          runExec(`"${ffmpegPath}" -ss ${ts} -i "${inputSource}" -vframes 1 -vf "scale=400:-2" -q:v 5 -y "${thumbPath}"`)
         ]);
+
 
         completedCount++;
         const currentProgress = 45 + Math.floor((completedCount / totalToExtract) * 40);
