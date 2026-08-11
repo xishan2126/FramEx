@@ -38,33 +38,56 @@ function runExec(cmdString, options = {}) {
 // Download YouTube video and metadata in a single fast pass using yt-dlp
 async function downloadVideoAndMetadata(url, jobDir, targetFile) {
   const ffmpegDir = path.dirname(ffmpegPath);
-  const extractorArgs = '--extractor-args "youtube:player_client=android,mweb,web"';
-  const userAgent = '--user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"';
   
+  // Check for YOUTUBE_COOKIES environment variable or local cookies.txt
+  let cookiesArg = '';
+  const cookiesPath = path.join(jobDir, 'cookies.txt');
+  if (process.env.YOUTUBE_COOKIES) {
+    fs.writeFileSync(cookiesPath, process.env.YOUTUBE_COOKIES, 'utf-8');
+    cookiesArg = `--cookies "${cookiesPath}"`;
+  } else if (fs.existsSync(path.join(process.cwd(), 'cookies.txt'))) {
+    cookiesArg = `--cookies "${path.join(process.cwd(), 'cookies.txt')}"`;
+  }
+
+  // Extractor client strategies prioritizing iOS and Android app clients to bypass YouTube bot detection on cloud IPs
+  const clientStrategies = [
+    '--extractor-args "youtube:player_client=ios"',
+    '--extractor-args "youtube:player_client=android"',
+    '--extractor-args "youtube:player_client=mweb"',
+    '--extractor-args "youtube:player_client=tv,android_embedded"',
+    '--extractor-args "youtube:player_client=ios,android,mweb"'
+  ];
+
   const formatSpecs = [
     'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
     'b[ext=mp4]/best[ext=mp4]/b/best'
   ];
 
+  const userAgent = '--user-agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1"';
+  const commonFlags = `--no-check-certificates --geo-bypass --add-header "Accept-Language: en-US,en;q=0.9" ${cookiesArg}`;
+
   const executables = ['yt-dlp', 'python3 -m yt_dlp', 'python -m yt_dlp'];
-  
+
   let lastError = null;
   let success = false;
 
-  for (const fmt of formatSpecs) {
+  for (const clientArg of clientStrategies) {
     if (success) break;
-    for (const exe of executables) {
-      const cmdLine = `${exe} -N 4 --ffmpeg-location "${ffmpegDir}" ${extractorArgs} ${userAgent} --no-check-certificates -f "${fmt}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
-      try {
-        console.log(`Executing download attempt: ${exe} with format "${fmt}"`);
-        await runExec(cmdLine);
-        if (fs.existsSync(targetFile)) {
-          success = true;
-          break;
+    for (const fmt of formatSpecs) {
+      if (success) break;
+      for (const exe of executables) {
+        const cmdLine = `${exe} -N 4 --ffmpeg-location "${ffmpegDir}" ${clientArg} ${userAgent} ${commonFlags} -f "${fmt}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
+        try {
+          console.log(`Attempting download with ${exe} using ${clientArg}`);
+          await runExec(cmdLine);
+          if (fs.existsSync(targetFile)) {
+            success = true;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+          console.warn(`Attempt failed (${clientArg}, ${fmt}):`, err.message || err);
         }
-      } catch (err) {
-        lastError = err;
-        console.warn(`Download attempt failed (${exe}, ${fmt}):`, err.message || err);
       }
     }
   }
@@ -82,10 +105,15 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile) {
     } catch (e) {}
   }
 
+  // Clean up temporary cookies file if created
+  if (fs.existsSync(cookiesPath)) {
+    try { fs.unlinkSync(cookiesPath); } catch (e) {}
+  }
+
   if (!fs.existsSync(targetFile)) {
     const detailMsg = lastError ? (lastError.message || String(lastError)) : '';
     console.error(`Final download failure: ${detailMsg}`);
-    throw new Error(`Could not download video. The video may be private, age-restricted, or blocked by YouTube. ${detailMsg ? `(Error: ${detailMsg.slice(0, 150)})` : ''}`);
+    throw new Error(`Could not download video. YouTube requested bot verification for this video. ${detailMsg ? `(Details: ${detailMsg.slice(0, 180)})` : ''}`);
   }
 
   // Extract metadata directly from the generated .info.json file
