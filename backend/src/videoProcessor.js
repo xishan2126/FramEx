@@ -201,22 +201,34 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       progress: 15
     });
 
-    const streamInfo = await resolveStreamUrl(job.config.youtubeUrl, jobDir);
+    let streamInfo = null;
+    const inputUrl = job.config.youtubeUrl ? job.config.youtubeUrl.trim() : '';
+
+    // Direct Video URL check (MP4, WebM, MOV, MKV, M3U8)
+    const isDirectVideo = /\.(mp4|webm|mov|mkv|m3u8)(\?.*)?$/i.test(inputUrl) || !/youtube\.com|youtu\.be/i.test(inputUrl);
+
+    if (isDirectVideo) {
+      console.log('[videoProcessor] Direct video URL detected:', inputUrl);
+      streamInfo = {
+        streamUrl: inputUrl,
+        title: 'Direct Video Stream',
+        duration: 120,
+        resolution: '1920x1080',
+        httpHeaders: {}
+      };
+    } else {
+      streamInfo = await resolveStreamUrl(inputUrl, jobDir);
+    }
 
     if (!streamInfo) {
-      const hasCookies = !!process.env.YOUTUBE_COOKIES;
-      if (hasCookies) {
-        throw new Error(
-          'YouTube blocked access even with cookies. Your cookies may be expired. ' +
-          'Please export fresh YouTube cookies from your browser and update the YOUTUBE_COOKIES environment variable in Render.'
-        );
-      } else {
-        throw new Error(
-          'YouTube is blocking this server\'s IP. To fix this: go to your Render dashboard → Environment → add variable YOUTUBE_COOKIES with your YouTube browser cookies in Netscape format. ' +
-          'See README for step-by-step instructions.'
-        );
-      }
+      throw new Error(
+        'YouTube cloud access issue: YouTube blocks server IPs on cloud platforms like Render. ' +
+        'Options: 1) Run FrameEx locally on your PC (npm start) where YouTube works 100% with no cookies needed! ' +
+        '2) Paste a direct MP4/video URL. ' +
+        '3) Use a residential proxy/tunnel.'
+      );
     }
+
 
 
     const { streamUrl, title, duration, resolution, httpHeaders } = streamInfo;

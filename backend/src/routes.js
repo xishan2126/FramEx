@@ -7,26 +7,30 @@ import { processExtractionJob } from './videoProcessor.js';
 export function createRoutes(tempBaseDir) {
   const router = express.Router();
 
-  // Validate YouTube URL regex
+  // Validate YouTube URL or Direct Video URL regex
   const YOUTUBE_REGEX = /^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?.*v=|shorts\/|embed\/)|youtu\.be\/)[a-zA-Z0-9_-]{11}/;
+  const DIRECT_VIDEO_REGEX = /^https?:\/\/.+/i;
 
   // POST /api/validate-url
   router.post('/validate-url', async (req, res) => {
     const { youtubeUrl } = req.body;
-    if (!youtubeUrl || !YOUTUBE_REGEX.test(youtubeUrl.trim())) {
-      return res.status(400).json({ valid: false, error: "That doesn't look like a valid YouTube URL." });
+    const urlStr = (youtubeUrl || '').trim();
+    if (!urlStr || (!YOUTUBE_REGEX.test(urlStr) && !DIRECT_VIDEO_REGEX.test(urlStr))) {
+      return res.status(400).json({ valid: false, error: "Please enter a valid YouTube or direct video URL." });
     }
 
-    return res.json({ valid: true, message: 'Valid YouTube URL' });
+    return res.json({ valid: true, message: 'Valid Video URL' });
   });
 
   // POST /api/extract
   router.post('/extract', (req, res) => {
     const { youtubeUrl } = req.body;
+    const urlStr = (youtubeUrl || '').trim();
 
-    if (!youtubeUrl || !YOUTUBE_REGEX.test(youtubeUrl.trim())) {
-      return res.status(400).json({ error: "Please enter a valid YouTube URL." });
+    if (!urlStr || (!YOUTUBE_REGEX.test(urlStr) && !DIRECT_VIDEO_REGEX.test(urlStr))) {
+      return res.status(400).json({ error: "Please enter a valid video URL." });
     }
+
 
     // Create job
     const job = jobManager.createJob(req.body);
