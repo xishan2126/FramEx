@@ -59,15 +59,33 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
   const ffmpegDir = path.dirname(ffmpegPath);
 
   // Cookies support — REQUIRED for datacenter IPs to pass YouTube bot detection
+  // Supports both raw Netscape format and base64-encoded (recommended for Render env vars)
   let cookiesArg = '';
   if (process.env.YOUTUBE_COOKIES) {
     const cookiesPath = path.join(jobDir, 'cookies.txt');
-    fs.writeFileSync(cookiesPath, process.env.YOUTUBE_COOKIES, 'utf-8');
+    let cookiesContent = process.env.YOUTUBE_COOKIES.trim();
+
+    // Auto-detect base64: raw cookies always start with '#' or a tab-separated domain line
+    // If it doesn't look like a cookies.txt file, try base64-decode it
+    if (!cookiesContent.startsWith('#') && !cookiesContent.includes('\t')) {
+      try {
+        const decoded = Buffer.from(cookiesContent, 'base64').toString('utf-8');
+        if (decoded.includes('\t') || decoded.startsWith('#')) {
+          cookiesContent = decoded;
+          console.log('[resolveStreamUrl] Decoded base64 YOUTUBE_COOKIES');
+        }
+      } catch (e) {
+        console.warn('[resolveStreamUrl] base64 decode failed, using raw value');
+      }
+    }
+
+    fs.writeFileSync(cookiesPath, cookiesContent, 'utf-8');
     cookiesArg = `--cookies "${cookiesPath}"`;
-    console.log('[resolveStreamUrl] Using YOUTUBE_COOKIES from environment');
+    console.log('[resolveStreamUrl] Using YOUTUBE_COOKIES from environment, length:', cookiesContent.length);
   } else {
     console.warn('[resolveStreamUrl] WARNING: No YOUTUBE_COOKIES set. Datacenter IPs will likely be blocked by YouTube.');
   }
+
 
   // All known client strategies that can bypass YouTube bot check (with cookies: all work; without: only embedded may work)
   const strategies = [
