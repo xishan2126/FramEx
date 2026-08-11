@@ -6,7 +6,9 @@
 
 ## 🌟 Key Features
 
+- **Live Netlify Web App**: [https://framexp.netlify.app](https://framexp.netlify.app)
 - **Smart Video Ingestion**: Instant YouTube URL validation and high-resolution video downloading.
+
 - **Multiple Extraction Modes**:
   - **Interval**: Extract a frame every N seconds (e.g. 1s, 2s, 5s, 10s or custom interval).
   - **Frame Count**: Specify exact number of frames evenly spaced across video duration.
