@@ -36,7 +36,7 @@ function runExec(cmdString, options = {}) {
 }
 
 // Download YouTube video and metadata in a single fast pass using yt-dlp
-async function downloadVideoAndMetadata(url, jobDir, targetFile) {
+async function downloadVideoAndMetadata(url, jobDir, targetFile, jobId) {
   const ffmpegDir = path.dirname(ffmpegPath);
   
   // Check for YOUTUBE_COOKIES environment variable or local cookies.txt
@@ -49,20 +49,18 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile) {
     cookiesArg = `--cookies "${path.join(process.cwd(), 'cookies.txt')}"`;
   }
 
-  // Extractor client strategies prioritizing tv_embedded and android_embedded which bypass YouTube bot detection on cloud IPs without PO tokens
+  // Fast extractor client strategies prioritizing tv_embedded and android_embedded
   const clientStrategies = [
     '--extractor-args "youtube:player_client=tv_embedded"',
     '--extractor-args "youtube:player_client=android_embedded"',
-    '--extractor-args "youtube:player_client=tv_embedded,android_embedded"',
     '--extractor-args "youtube:player_client=tv,mweb"'
   ];
 
+  // Fast single-pass format specifications (max 1080p to prevent massive multi-GB downloads)
   const formatSpecs = [
-    'b/best/bestvideo+bestaudio',
-    'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best',
-    'b[ext=mp4]/best[ext=mp4]'
+    'b[height<=1080]/best[height<=1080]/b/best',
+    'bestvideo[height<=1080]+bestaudio/best'
   ];
-
 
   const userAgent = '--user-agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1"';
   const commonFlags = `--no-check-certificates --geo-bypass --add-header "Accept-Language: en-US,en;q=0.9" ${cookiesArg}`;
@@ -72,25 +70,41 @@ async function downloadVideoAndMetadata(url, jobDir, targetFile) {
   let lastError = null;
   let success = false;
 
-  for (const clientArg of clientStrategies) {
-    if (success) break;
-    for (const fmt of formatSpecs) {
+  // Periodically increment progress bar from 15% to 35% so user sees active downloading movement
+  let downloadProgress = 15;
+  const progressTimer = setInterval(() => {
+    if (downloadProgress < 35) {
+      downloadProgress += 3;
+      jobManager.updateJob(jobId, {
+        step: `Downloading video stream (${downloadProgress}%)...`,
+        progress: downloadProgress
+      });
+    }
+  }, 1500);
+
+  try {
+    for (const clientArg of clientStrategies) {
       if (success) break;
-      for (const exe of executables) {
-        const cmdLine = `${exe} -N 4 --ffmpeg-location "${ffmpegDir}" ${clientArg} ${userAgent} ${commonFlags} -f "${fmt}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
-        try {
-          console.log(`Attempting download with ${exe} using ${clientArg}`);
-          await runExec(cmdLine);
-          if (fs.existsSync(targetFile)) {
-            success = true;
-            break;
+      for (const fmt of formatSpecs) {
+        if (success) break;
+        for (const exe of executables) {
+          const cmdLine = `${exe} -N 4 --ffmpeg-location "${ffmpegDir}" ${clientArg} ${userAgent} ${commonFlags} -f "${fmt}" --merge-output-format mp4 --write-info-json -o "${targetFile}" --no-playlist --no-warnings "${url}"`;
+          try {
+            console.log(`Attempting download with ${exe} using ${clientArg}`);
+            await runExec(cmdLine, { timeout: 90000 });
+            if (fs.existsSync(targetFile)) {
+              success = true;
+              break;
+            }
+          } catch (err) {
+            lastError = err;
+            console.warn(`Attempt failed (${clientArg}, ${fmt}):`, err.message || err);
           }
-        } catch (err) {
-          lastError = err;
-          console.warn(`Attempt failed (${clientArg}, ${fmt}):`, err.message || err);
         }
       }
     }
+  } finally {
+    clearInterval(progressTimer);
   }
 
   // Fallback: search jobDir if targetFile was given a slightly different name
@@ -179,7 +193,7 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       progress: 15
     });
 
-    const meta = await downloadVideoAndMetadata(job.config.youtubeUrl, jobDir, videoFile);
+    const meta = await downloadVideoAndMetadata(job.config.youtubeUrl, jobDir, videoFile, jobId);
     
     // Check max duration (30 mins cap = 1800s)
     if (meta.duration > 1800 && !job.config.endTime) {
