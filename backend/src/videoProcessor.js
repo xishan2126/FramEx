@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import ffmpegStaticPath from 'ffmpeg-static';
 import archiver from 'archiver';
 import { jobManager } from './jobManager.js';
@@ -9,7 +9,6 @@ import { jobManager } from './jobManager.js';
 const ffmpegPath = (ffmpegStaticPath || '').replace('app.asar', 'app.asar.unpacked');
 
 // Helper to format seconds into HH:MM:SS
-
 function formatTimestamp(seconds) {
   const secs = Math.max(0, Math.floor(seconds));
   const h = Math.floor(secs / 3600);
@@ -39,6 +38,16 @@ function runExec(cmdString, options = {}) {
   });
 }
 
+// Execute binary file with array arguments directly (bypasses shell escaping bugs & headers CRLF issues)
+function runExecFile(file, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { maxBuffer: 50 * 1024 * 1024, ...options }, (error, stdout, stderr) => {
+      if (error) reject(new Error(stderr || stdout || error.message));
+      else resolve(stdout);
+    });
+  });
+}
+
 // Parallel worker pool helper for high-speed multi-threading
 async function mapConcurrent(items, limit, fn) {
   const results = new Array(items.length);
@@ -60,17 +69,11 @@ async function mapConcurrent(items, limit, fn) {
  * FFmpeg then seeks directly into the remote URL for per-frame snapshots.
  */
 async function resolveStreamUrl(youtubeUrl, jobDir) {
-  const ffmpegDir = path.dirname(ffmpegPath);
-
-  // Cookies support — REQUIRED for datacenter IPs to pass YouTube bot detection
-  // Supports both raw Netscape format and base64-encoded (recommended for Render env vars)
   let cookiesArg = '';
   if (process.env.YOUTUBE_COOKIES) {
     const cookiesPath = path.join(jobDir, 'cookies.txt');
     let cookiesContent = process.env.YOUTUBE_COOKIES.trim();
 
-    // Auto-detect base64: raw cookies always start with '#' or a tab-separated domain line
-    // If it doesn't look like a cookies.txt file, try base64-decode it
     if (!cookiesContent.startsWith('#') && !cookiesContent.includes('\t')) {
       try {
         const decoded = Buffer.from(cookiesContent, 'base64').toString('utf-8');
@@ -90,10 +93,7 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
     console.warn('[resolveStreamUrl] WARNING: No YOUTUBE_COOKIES set. Datacenter IPs will likely be blocked by YouTube.');
   }
 
-
-  // All known client strategies that can bypass YouTube bot check (with cookies: all work; without: only embedded may work)
   const strategies = [
-    // With cookies these all work — try every combo
     { client: 'tv_embedded',      fmt: 'b[height<=720]/b/best' },
     { client: 'android_embedded', fmt: 'b[height<=720]/b/best' },
     { client: 'tv_embedded',      fmt: 'b/best' },
@@ -107,7 +107,6 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
   const exes = ['yt-dlp', 'python3 -m yt_dlp', 'python -m yt_dlp'];
   const baseFlags = `--no-check-certificates --geo-bypass --no-playlist ${cookiesArg}`;
 
-
   for (const { client, fmt } of strategies) {
     for (const exe of exes) {
       try {
@@ -115,7 +114,6 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
         console.log(`[resolveStreamUrl] Trying: ${exe} client=${client} fmt=${fmt}`);
         const raw = await runExec(cmd, { timeout: 20000 });
 
-        // yt-dlp may emit multiple JSON lines (playlist) — take first valid one
         const lines = raw.trim().split('\n');
         let info = null;
         for (const line of lines) {
@@ -123,19 +121,16 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
         }
         if (!info) continue;
 
-        // Prefer a single-stream URL (progressive mp4)
         let streamUrl = null;
         if (info.url) {
           streamUrl = info.url;
         } else if (info.formats && info.formats.length > 0) {
-          // Find best single progressive format (has both video+audio in one URL)
           const progressive = info.formats
             .filter(f => f.url && f.vcodec && f.vcodec !== 'none' && f.acodec && f.acodec !== 'none')
             .sort((a, b) => (b.height || 0) - (a.height || 0));
           if (progressive.length > 0) {
             streamUrl = progressive[0].url;
           } else {
-            // Fallback: any video URL
             const anyVideo = info.formats.filter(f => f.url && f.vcodec !== 'none');
             if (anyVideo.length > 0) streamUrl = anyVideo[anyVideo.length - 1].url;
           }
@@ -148,7 +143,6 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
             title: info.title || 'YouTube Video',
             duration: info.duration || 60,
             resolution: `${info.width || 1920}x${info.height || 1080}`,
-            // Pass http headers for ffmpeg to use when connecting to the stream
             httpHeaders: info.http_headers || {}
           };
         }
@@ -163,9 +157,8 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
 
 /**
  * Build FFmpeg -headers argument string from yt-dlp http_headers
- * Cross-platform compatible (Windows cmd.exe, PowerShell, and Linux/macOS)
  */
-function buildFfmpegHeaders(httpHeaders = {}) {
+function buildFfmpegHeaderStr(httpHeaders = {}) {
   const defaults = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
     'Accept': '*/*',
@@ -174,16 +167,10 @@ function buildFfmpegHeaders(httpHeaders = {}) {
     'Referer': 'https://www.youtube.com/'
   };
   const merged = { ...defaults, ...httpHeaders };
-  const headerStr = Object.entries(merged)
+  return Object.entries(merged)
     .map(([k, v]) => `${k}: ${v}`)
     .join('\r\n') + '\r\n';
-
-  // Escape literal CR & LF into \r\n characters so child_process.exec command stays on one line
-  const safeHeaders = headerStr.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/"/g, '\\"');
-  return `-headers "${safeHeaders}"`;
 }
-
-
 
 // Main background processing function for a job
 export async function processExtractionJob(jobId, tempBaseDir) {
@@ -191,7 +178,6 @@ export async function processExtractionJob(jobId, tempBaseDir) {
   if (!job) return;
 
   try {
-    // Step 1: Prepare directories
     const jobDir = path.join(tempBaseDir, jobId);
     const framesDir = path.join(jobDir, 'frames');
     const thumbnailsDir = path.join(jobDir, 'thumbnails');
@@ -204,7 +190,6 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       paths: { jobDir, framesDir, thumbnailsDir, zipFile }
     });
 
-    // Step 2: Resolve direct stream URL — NO video download, zero disk writes
     jobManager.updateJob(jobId, {
       status: 'downloading',
       step: 'Resolving video stream...',
@@ -214,7 +199,6 @@ export async function processExtractionJob(jobId, tempBaseDir) {
     let streamInfo = null;
     const inputUrl = job.config.youtubeUrl ? job.config.youtubeUrl.trim() : '';
 
-    // Direct Video URL check (MP4, WebM, MOV, MKV, M3U8)
     const isDirectVideo = /\.(mp4|webm|mov|mkv|m3u8)(\?.*)?$/i.test(inputUrl) || !/youtube\.com|youtu\.be/i.test(inputUrl);
 
     if (isDirectVideo) {
@@ -239,10 +223,7 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       );
     }
 
-
-
     const { streamUrl, title, duration, resolution, httpHeaders } = streamInfo;
-    const meta = { title, duration, resolution };
 
     jobManager.updateJob(jobId, {
       status: 'processing',
@@ -251,13 +232,15 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       progress: 35
     });
 
-    // Build FFmpeg remote stream input flags (no local file needed)
-    const headersArg = buildFfmpegHeaders(httpHeaders);
-    // For remote http sources: reconnect flags allow seeking without full buffering
-    const remoteInputFlags = `-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 ${headersArg}`;
-    const inputArg = `${remoteInputFlags} -i "${streamUrl}"`;
+    // Build remote stream input args array (direct array passing avoids shell escaping bugs)
+    const headerStr = buildFfmpegHeaderStr(httpHeaders);
+    const remoteInputArgs = [
+      '-headers', headerStr,
+      '-reconnect', '1',
+      '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '5'
+    ];
 
-    // Step 3: Calculate video bounds
     const videoDuration = duration || 60;
     const startSec = parseTimestamp(job.config.startTime);
     let endSec = job.config.endTime ? parseTimestamp(job.config.endTime) : videoDuration;
@@ -266,35 +249,31 @@ export async function processExtractionJob(jobId, tempBaseDir) {
 
     const ext = job.config.format === 'png' ? 'png' : (job.config.format === 'webp' ? 'webp' : 'jpg');
 
-    // Quality flags
-    let qualityArgs = '';
+    let qualityArgsList = [];
     if (ext === 'jpg') {
-      if (job.config.quality === 'maximum') qualityArgs = '-qscale:v 1 -q:v 1 -pix_fmt yuvj420p';
-      else if (job.config.quality === 'high') qualityArgs = '-qscale:v 2 -q:v 2 -pix_fmt yuvj420p';
-      else if (job.config.quality === 'medium') qualityArgs = '-qscale:v 4 -q:v 4 -pix_fmt yuvj420p';
-      else qualityArgs = '-qscale:v 8 -q:v 8 -pix_fmt yuvj420p';
+      if (job.config.quality === 'maximum') qualityArgsList = ['-qscale:v', '1', '-q:v', '1', '-pix_fmt', 'yuvj420p'];
+      else if (job.config.quality === 'high') qualityArgsList = ['-qscale:v', '2', '-q:v', '2', '-pix_fmt', 'yuvj420p'];
+      else if (job.config.quality === 'medium') qualityArgsList = ['-qscale:v', '4', '-q:v', '4', '-pix_fmt', 'yuvj420p'];
+      else qualityArgsList = ['-qscale:v', '8', '-q:v', '8', '-pix_fmt', 'yuvj420p'];
     } else if (ext === 'png') {
-      qualityArgs = '-compression_level 1 -pred mixed';
+      qualityArgsList = ['-compression_level', '1', '-pred', 'mixed'];
     } else if (ext === 'webp') {
-      if (job.config.quality === 'maximum') qualityArgs = '-lossless 1 -quality 100';
-      else if (job.config.quality === 'high') qualityArgs = '-quality 95';
-      else if (job.config.quality === 'medium') qualityArgs = '-quality 80';
-      else qualityArgs = '-quality 60';
+      if (job.config.quality === 'maximum') qualityArgsList = ['-c:v', 'libwebp', '-lossless', '1', '-quality', '100'];
+      else if (job.config.quality === 'high') qualityArgsList = ['-c:v', 'libwebp', '-quality', '95'];
+      else if (job.config.quality === 'medium') qualityArgsList = ['-c:v', 'libwebp', '-quality', '80'];
+      else qualityArgsList = ['-c:v', 'libwebp', '-quality', '60'];
     }
 
-    // Scale filter
     let scaleFilter = '';
     if (job.config.resizeWidth && job.config.resizeWidth !== 'original') {
       const w = parseInt(job.config.resizeWidth, 10);
       if (!isNaN(w) && w > 0) scaleFilter = `scale=${w}:-2:flags=lanczos`;
     }
-    const scaleOpt = scaleFilter ? `-vf "${scaleFilter}"` : '';
 
     let framesMeta = [];
 
     // Step 4: Extract frames
     if (job.config.extractionMethod === 'scene') {
-      // Scene detection mode — must scan the stream, slightly slower but no full download
       jobManager.updateJob(jobId, {
         step: 'Scanning for scene changes...',
         progress: 40
@@ -302,23 +281,39 @@ export async function processExtractionJob(jobId, tempBaseDir) {
 
       const threshold = Number(job.config.sceneThreshold) || 0.3;
       const vf = scaleFilter
-        ? `${scaleFilter},select='gt(scene\\,${threshold})',setpts=N/FRAME_RATE/TB`
-        : `select='gt(scene\\,${threshold})',setpts=N/FRAME_RATE/TB`;
+        ? `${scaleFilter},select=gt(scene\\,${threshold}),setpts=N/FRAME_RATE/TB`
+        : `select=gt(scene\\,${threshold}),setpts=N/FRAME_RATE/TB`;
 
       const framePattern = path.join(framesDir, `scene_%03d.${ext}`);
-      const ssArg = startSec > 0 ? `-ss ${startSec}` : '';
-      const toArg = job.config.endTime ? `-to ${endSec - startSec}` : '';
 
-      // Note: for remote streams, -ss before -i is fastest (no buffer)
-      const sceneCmd = `"${ffmpegPath}" ${remoteInputFlags} ${ssArg} -i "${streamUrl}" ${toArg} -vf "${vf}" -vsync vfr ${qualityArgs} -y "${framePattern}"`;
-      await runExec(sceneCmd, { timeout: 180000 });
+      const sceneArgs = [
+        ...remoteInputArgs,
+        ...(startSec > 0 ? ['-ss', String(startSec)] : []),
+        '-i', streamUrl,
+        ...(job.config.endTime ? ['-to', String(endSec - startSec)] : []),
+        '-vf', vf,
+        '-vsync', 'vfr',
+        ...qualityArgsList,
+        '-y', framePattern
+      ];
+
+      await runExecFile(ffmpegPath, sceneArgs, { timeout: 180000 });
 
       let extractedFiles = fs.readdirSync(framesDir).filter(f => f.endsWith(`.${ext}`)).sort();
 
       if (extractedFiles.length === 0) {
         const fallbackFilename = `scene_001.${ext}`;
         const fallbackPath = path.join(framesDir, fallbackFilename);
-        await runExec(`"${ffmpegPath}" ${remoteInputFlags} -ss ${startSec} -i "${streamUrl}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${fallbackPath}"`, { timeout: 30000 });
+        const fallbackArgs = [
+          ...remoteInputArgs,
+          '-ss', String(startSec),
+          '-i', streamUrl,
+          '-vframes', '1',
+          ...(scaleFilter ? ['-vf', scaleFilter] : []),
+          ...qualityArgsList,
+          '-y', fallbackPath
+        ];
+        await runExecFile(ffmpegPath, fallbackArgs, { timeout: 30000 });
         extractedFiles = [fallbackFilename];
       }
 
@@ -336,17 +331,14 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
 
         try {
-          let thumbCmd = `"${ffmpegPath}" -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
-          if (ext === 'webp') {
-            thumbCmd = `"${ffmpegPath}" -c:v webp -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
-          }
-          await runExec(thumbCmd, { timeout: 15000 });
+          const thumbArgs = ext === 'webp'
+            ? ['-c:v', 'webp', '-i', finalPath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath]
+            : ['-i', finalPath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath];
+          await runExecFile(ffmpegPath, thumbArgs, { timeout: 15000 });
         } catch(e) {
           console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
           try { fs.copyFileSync(finalPath, thumbPath); } catch(err) {}
         }
-
-
 
         completedCount++;
         jobManager.updateJob(jobId, {
@@ -360,7 +352,6 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       });
 
     } else {
-      // Interval / Count mode — each frame is a single-seek snapshot from the remote stream
       let timestamps = [];
 
       if (job.config.extractionMethod === 'count') {
@@ -385,33 +376,30 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         progress: 42
       });
 
-      // SINGLE-PASS EXTRACTION: Build a select filter for all timestamps at once.
-      // ONE HTTP connection to YouTube CDN → FFmpeg scans through extracting frames.
-      // Dramatically faster than N separate connections.
-      const selectExpr = timestamps.map(ts => `eq(t\\,${ts.toFixed(3)})`).join('+');
-      // Use 'not' trick: select frames nearest to each target timestamp using pts
-      // Better: use select with round(t) approach — most reliable is pts-based select
       const selectFilter = scaleFilter
         ? `${scaleFilter},select=${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')},setpts=N/FRAME_RATE/TB`
         : `select=${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')},setpts=N/FRAME_RATE/TB`;
 
-
       const framePattern = path.join(framesDir, `raw_%04d.${ext}`);
-      const ssArg = startSec > 0 ? `-ss ${startSec}` : '';
-      const toArg = `-t ${activeDuration + 2}`;
 
-      const singlePassCmd = `"${ffmpegPath}" ${remoteInputFlags} ${ssArg} -i "${streamUrl}" ${toArg} -vf "${selectFilter}" -vsync vfr ${qualityArgs} -y "${framePattern}"`;
+      const singlePassArgs = [
+        ...remoteInputArgs,
+        ...(startSec > 0 ? ['-ss', String(startSec)] : []),
+        '-i', streamUrl,
+        '-t', String(activeDuration + 2),
+        '-vf', selectFilter,
+        '-vsync', 'vfr',
+        ...qualityArgsList,
+        '-y', framePattern
+      ];
 
       jobManager.updateJob(jobId, { step: 'Streaming & extracting frames...', progress: 45 });
-      await runExec(singlePassCmd, { timeout: 300000 });
+      await runExecFile(ffmpegPath, singlePassArgs, { timeout: 300000 });
 
-      // Read extracted files and build metadata
       let rawFiles = fs.readdirSync(framesDir).filter(f => f.startsWith('raw_') && f.endsWith(`.${ext}`)).sort();
 
-      // Ensure we don't have more files than timestamps (select may grab extras)
       if (rawFiles.length > totalToExtract) rawFiles = rawFiles.slice(0, totalToExtract);
 
-      // Generate thumbnails in parallel (local files now — very fast)
       let completedCount = 0;
       framesMeta = await mapConcurrent(rawFiles, 8, async (rawFile, i) => {
         const ts = timestamps[i] ?? timestamps[timestamps.length - 1];
@@ -425,22 +413,17 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         const thumbFilename = `thumb_${frameNumStr}_${timeSanitized}.jpg`;
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
 
-        // Rename raw file to final name
         fs.renameSync(rawPath, framePath);
 
-        // Generate thumbnail from local file (fail-safe)
         try {
-          let thumbCmd = `"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
-          if (ext === 'webp') {
-            thumbCmd = `"${ffmpegPath}" -c:v webp -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
-          }
-          await runExec(thumbCmd, { timeout: 15000 });
+          const thumbArgs = ext === 'webp'
+            ? ['-c:v', 'webp', '-i', framePath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath]
+            : ['-i', framePath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath];
+          await runExecFile(ffmpegPath, thumbArgs, { timeout: 15000 });
         } catch(e) {
           console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
           try { fs.copyFileSync(framePath, thumbPath); } catch(err) {}
         }
-
-
 
         completedCount++;
         jobManager.updateJob(jobId, {
@@ -452,22 +435,38 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         return { index: i + 1, filename: frameFilename, thumbFilename, timestamp: timeFormatted, seconds: ts };
       });
 
-      // Fallback: if single-pass extracted nothing, try direct seek for first frame only
       if (framesMeta.length === 0 && timestamps.length > 0) {
         const ts = timestamps[0];
         const frameFilename = `frame_001_${formatTimestamp(ts).replace(/:/g, '-')}.${ext}`;
         const framePath = path.join(framesDir, frameFilename);
         const thumbFilename = `thumb_001.jpg`;
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
-        await runExec(`"${ffmpegPath}" ${remoteInputFlags} -ss ${ts} -i "${streamUrl}" -vframes 1 ${scaleOpt} ${qualityArgs} -y "${framePath}"`, { timeout: 30000 });
-        await runExec(`"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`, { timeout: 15000 });
+        const fallbackArgs = [
+          ...remoteInputArgs,
+          '-ss', String(ts),
+          '-i', streamUrl,
+          '-vframes', '1',
+          ...(scaleFilter ? ['-vf', scaleFilter] : []),
+          ...qualityArgsList,
+          '-y', framePath
+        ];
+        await runExecFile(ffmpegPath, fallbackArgs, { timeout: 30000 });
+
+        try {
+          const thumbArgs = ext === 'webp'
+            ? ['-c:v', 'webp', '-i', framePath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath]
+            : ['-i', framePath, '-vframes', '1', '-vf', 'scale=400:-2', '-q:v', '6', '-y', thumbPath];
+          await runExecFile(ffmpegPath, thumbArgs, { timeout: 15000 });
+        } catch(e) {
+          try { fs.copyFileSync(framePath, thumbPath); } catch(err) {}
+        }
+
         framesMeta = [{ index: 1, filename: frameFilename, thumbFilename, timestamp: formatTimestamp(ts), seconds: ts }];
       }
 
       jobManager.updateJob(jobId, { frames: framesMeta });
     }
 
-    // Step 5: Build ZIP
     jobManager.updateJob(jobId, { status: 'packaging', step: 'Packing ZIP...', progress: 92 });
 
     await new Promise((resolve, reject) => {
@@ -493,13 +492,18 @@ export async function processExtractionJob(jobId, tempBaseDir) {
 
     jobManager.updateJob(jobId, {
       status: 'completed',
-      step: 'Done!',
-      progress: 100,
-      downloadUrl: `/api/jobs/${jobId}/download`
+      step: 'Extraction Complete!',
+      progress: 100
     });
 
+    console.log(`[videoProcessor] Job ${jobId} completed successfully! Extracted ${framesMeta.length} frames.`);
+
   } catch (err) {
-    console.error(`Job ${jobId} failed:`, err);
-    jobManager.failJob(jobId, err.message || 'An error occurred during video processing.');
+    console.error(`[videoProcessor] Job ${jobId} failed:`, err);
+    jobManager.updateJob(jobId, {
+      status: 'failed',
+      error: err.message || 'Unknown processing error',
+      step: 'Extraction encountered an error.'
+    });
   }
 }
