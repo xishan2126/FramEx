@@ -40,11 +40,27 @@ if (fs.existsSync(frontendDist)) {
 
 
 const HOST = process.env.HOST || '0.0.0.0';
-app.listen(PORT, HOST, () => {
-  console.log(`===================================================`);
-  console.log(`  🚀 FrameEx is Live at: http://localhost:${PORT}`);
-  console.log(`  Press Ctrl + C to stop the app anytime.`);
-  console.log(`===================================================`);
-});
+let currentPort = parseInt(PORT, 10);
+
+function startServer(portToTry) {
+  const server = app.listen(portToTry, HOST, () => {
+    console.log(`===================================================`);
+    console.log(`  🚀 FrameEx is Live at: http://localhost:${portToTry}`);
+    console.log(`  Press Ctrl + C to stop the app anytime.`);
+    console.log(`===================================================`);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`Port ${portToTry} is in use, trying ${portToTry + 1}...`);
+      startServer(portToTry + 1);
+    } else {
+      console.error('Server error:', err);
+    }
+  });
+}
+
+startServer(currentPort);
+
 
 
