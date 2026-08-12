@@ -482,9 +482,20 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       });
 
       archive.append(JSON.stringify({
-        app: 'FrameEx', url: job.config.youtubeUrl,
-        videoTitle: meta.title, extractedAt: new Date().toISOString(),
-        frameCount: framesMeta.length, format: job.config.format, quality: job.config.quality
+        application: 'FrameEx - Reference Frame Extractor',
+        sourceUrl: job.config.youtubeUrl,
+        videoTitle: meta.title,
+        videoResolution: meta.resolution,
+        extractedAt: new Date().toISOString(),
+        extractionMethod: job.config.extractionMethod,
+        intervalSeconds: job.config.extractionMethod === 'interval' ? job.config.interval : null,
+        targetFrameCount: job.config.extractionMethod === 'count' ? job.config.frameCount : null,
+        totalFramesGenerated: framesMeta.length,
+        imageFormat: job.config.format,
+        imageQuality: job.config.quality,
+        startTime: job.config.startTime || '00:00:00',
+        endTime: job.config.endTime || formatTimestamp(videoDuration),
+        resizeWidth: job.config.resizeWidth
       }, null, 2), { name: 'metadata.json' });
 
       archive.finalize();
@@ -493,8 +504,10 @@ export async function processExtractionJob(jobId, tempBaseDir) {
     jobManager.updateJob(jobId, {
       status: 'completed',
       step: 'Extraction Complete!',
-      progress: 100
+      progress: 100,
+      downloadUrl: `/api/jobs/${jobId}/download`
     });
+
 
     console.log(`[videoProcessor] Job ${jobId} completed successfully! Extracted ${framesMeta.length} frames.`);
 

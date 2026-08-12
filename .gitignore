@@ -6,7 +6,11 @@ backend/node_modules/
 # Production builds & temporary processing files
 frontend/dist/
 backend/temp/
+dist_electron/
+release/
 *.zip
+*.exe
+
 
 # Environment & local secrets
 .env
