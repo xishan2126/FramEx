@@ -1,26 +1,24 @@
 @echo off
-title FrameEx Launcher
+title FrameEx Application Launcher
 echo ===================================================
 echo            Starting FrameEx Desktop App            
 echo ===================================================
 echo.
 
-:: 1. Check for compiled electron app in win-unpacked
-if exist "dist_electron\win-unpacked\electron.exe" (
-    echo Launching Native Desktop App...
-    start "" "dist_electron\win-unpacked\electron.exe"
-    exit /b
+:: Check if frontend dist exists, if not build it
+if not exist "frontend\dist\index.html" (
+    echo Building application assets...
+    call npm run build
 )
 
-if exist "dist_electron\win-unpacked\FrameEx.exe" (
-    echo Launching Native Desktop App...
-    start "" "dist_electron\win-unpacked\FrameEx.exe"
-    exit /b
-)
-
-:: 2. Fallback: Launch local Node web server & open browser
-echo Starting local web server at http://localhost:5000...
-echo.
+echo Opening browser at http://localhost:5000...
 start "" "http://localhost:5000"
-call npm start
+
+echo.
+echo Server is running! Keep this window open while using FrameEx.
+echo Press Ctrl + C to close the app.
+echo ===================================================
+echo.
+
+call node backend/src/server.js
 pause

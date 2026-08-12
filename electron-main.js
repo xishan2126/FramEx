@@ -12,23 +12,30 @@ const __dirname = path.dirname(__filename);
 
 let mainWindow = null;
 
-// Error logging setup
-const logFile = path.join(app.getPath('userData'), 'framex-error.log');
+function getLogFile() {
+  try {
+    return path.join(app.getPath('userData'), 'framex-error.log');
+  } catch (e) {
+    return path.join(process.cwd(), 'framex-error.log');
+  }
+}
+
 function logError(msg) {
-  const time = new Date().toISOString();
-  fs.appendFileSync(logFile, `[${time}] ${msg}\n`);
+  try {
+    const time = new Date().toISOString();
+    fs.appendFileSync(getLogFile(), `[${time}] ${msg}\n`);
+  } catch (e) {}
 }
 
 process.on('uncaughtException', (err) => {
   logError(`Uncaught Exception: ${err.stack || err}`);
-  dialog.showErrorBox('FrameEx Startup Error', `An error occurred: ${err.message}\n\nLog saved to: ${logFile}`);
+  dialog.showErrorBox('FrameEx Startup Error', `An error occurred: ${err.message}`);
 });
 
 process.on('unhandledRejection', (reason) => {
   logError(`Unhandled Rejection: ${reason}`);
 });
 
-// Helper to find an available port
 function findAvailablePort(startPort) {
   return new Promise((resolve) => {
     const server = net.createServer();
@@ -46,7 +53,13 @@ async function startExpressServer() {
   const expressApp = express();
   const PORT = await findAvailablePort(5000);
 
-  const tempBaseDir = path.join(app.getPath('userData'), 'temp_processing');
+  let tempBaseDir;
+  try {
+    tempBaseDir = path.join(app.getPath('userData'), 'temp_processing');
+  } catch (e) {
+    tempBaseDir = path.join(process.cwd(), 'temp_processing');
+  }
+
   if (!fs.existsSync(tempBaseDir)) {
     fs.mkdirSync(tempBaseDir, { recursive: true });
   }
@@ -63,7 +76,6 @@ async function startExpressServer() {
       res.sendFile(path.join(frontendDist, 'index.html'));
     });
   }
-
 
   return new Promise((resolve, reject) => {
     const server = expressApp.listen(PORT, '127.0.0.1', () => {
