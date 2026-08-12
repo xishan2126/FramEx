@@ -1,11 +1,15 @@
 import fs from 'fs';
 import path from 'path';
 import { exec } from 'child_process';
-import ffmpegPath from 'ffmpeg-static';
+import ffmpegStaticPath from 'ffmpeg-static';
 import archiver from 'archiver';
 import { jobManager } from './jobManager.js';
 
+// Resolve real binary path (unpacks app.asar to app.asar.unpacked if packaged)
+const ffmpegPath = (ffmpegStaticPath || '').replace('app.asar', 'app.asar.unpacked');
+
 // Helper to format seconds into HH:MM:SS
+
 function formatTimestamp(seconds) {
   const secs = Math.max(0, Math.floor(seconds));
   const h = Math.floor(secs / 3600);

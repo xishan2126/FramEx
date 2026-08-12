@@ -15,9 +15,14 @@
   "build": {
     "appId": "com.framex.desktop",
     "productName": "FrameEx",
+    "asar": true,
+    "asarUnpack": [
+      "**/node_modules/ffmpeg-static/**"
+    ],
     "directories": {
-      "output": "release"
+      "output": "dist_electron"
     },
+
     "files": [
       "backend/**/*",
       "frontend/dist/**/*",

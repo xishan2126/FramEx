@@ -1,20 +1,20 @@
 @echo off
-title FrameEx - Reference Frame Extractor
+title FrameEx Launcher
 echo ===================================================
 echo            Starting FrameEx Desktop App            
 echo ===================================================
 echo.
-echo Launching server at http://localhost:5000...
-echo.
 
-:: Ensure frontend build exists
-if not exist "frontend\dist\index.html" (
-    echo Building frontend...
-    call npm run build
+:: 1. Try launching Electron App if dist_electron exists
+if exist "dist_electron\win-unpacked\FrameEx.exe" (
+    echo Launching Native Desktop App...
+    start "" "dist_electron\win-unpacked\FrameEx.exe"
+    exit /b
 )
 
-:: Auto-open default web browser to localhost:5000 after 2 seconds
+:: 2. Fallback: Launch Node backend & Browser
+echo Starting local web server at http://localhost:5000...
+echo.
 start "" "http://localhost:5000"
-
-:: Start Node.js server
 call npm start
+pause

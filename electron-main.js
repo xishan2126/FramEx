@@ -1,9 +1,10 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
+import net from 'net';
 import { createRoutes } from './backend/src/routes.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,9 +12,39 @@ const __dirname = path.dirname(__filename);
 
 let mainWindow = null;
 
-function startExpressServer() {
+// Error logging setup
+const logFile = path.join(app.getPath('userData'), 'framex-error.log');
+function logError(msg) {
+  const time = new Date().toISOString();
+  fs.appendFileSync(logFile, `[${time}] ${msg}\n`);
+}
+
+process.on('uncaughtException', (err) => {
+  logError(`Uncaught Exception: ${err.stack || err}`);
+  dialog.showErrorBox('FrameEx Startup Error', `An error occurred: ${err.message}\n\nLog saved to: ${logFile}`);
+});
+
+process.on('unhandledRejection', (reason) => {
+  logError(`Unhandled Rejection: ${reason}`);
+});
+
+// Helper to find an available port
+function findAvailablePort(startPort) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(startPort, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+    server.on('error', () => {
+      resolve(findAvailablePort(startPort + 1));
+    });
+  });
+}
+
+async function startExpressServer() {
   const expressApp = express();
-  const PORT = process.env.PORT || 5000;
+  const PORT = await findAvailablePort(5000);
 
   const tempBaseDir = path.join(app.getPath('userData'), 'temp_processing');
   if (!fs.existsSync(tempBaseDir)) {
@@ -24,6 +55,7 @@ function startExpressServer() {
   expressApp.use(express.json());
   expressApp.use('/api', createRoutes(tempBaseDir));
 
+  // Serve static dist
   const frontendDist = path.join(__dirname, 'frontend', 'dist');
   if (fs.existsSync(frontendDist)) {
     expressApp.use(express.static(frontendDist));
@@ -32,35 +64,41 @@ function startExpressServer() {
     });
   }
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const server = expressApp.listen(PORT, '127.0.0.1', () => {
-      console.log(`Electron Embedded Server running at http://127.0.0.1:${PORT}`);
+      console.log(`FrameEx Embedded Server running at http://127.0.0.1:${PORT}`);
       resolve({ server, port: PORT });
     });
+    server.on('error', reject);
   });
 }
 
 async function createWindow() {
-  const { port } = await startExpressServer();
+  try {
+    const { port } = await startExpressServer();
 
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 850,
-    minWidth: 900,
-    minHeight: 650,
-    title: 'FrameEx - Reference Frame Extractor',
-    autoHideMenuBar: true,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  });
+    mainWindow = new BrowserWindow({
+      width: 1280,
+      height: 850,
+      minWidth: 900,
+      minHeight: 650,
+      title: 'FrameEx - Reference Frame Extractor',
+      autoHideMenuBar: true,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true
+      }
+    });
 
-  mainWindow.loadURL(`http://127.0.0.1:${port}`);
+    mainWindow.loadURL(`http://127.0.0.1:${port}`);
 
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
+    mainWindow.on('closed', () => {
+      mainWindow = null;
+    });
+  } catch (err) {
+    logError(`createWindow Error: ${err.stack || err}`);
+    dialog.showErrorBox('FrameEx Launch Failed', err.message);
+  }
 }
 
 app.whenReady().then(createWindow);
