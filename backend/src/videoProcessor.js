@@ -338,13 +338,14 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         try {
           let thumbCmd = `"${ffmpegPath}" -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
           if (ext === 'webp') {
-            thumbCmd = `"${ffmpegPath}" -f image2 -c:v webp -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+            thumbCmd = `"${ffmpegPath}" -c:v webp -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
           }
           await runExec(thumbCmd, { timeout: 15000 });
         } catch(e) {
           console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
           try { fs.copyFileSync(finalPath, thumbPath); } catch(err) {}
         }
+
 
 
         completedCount++;
@@ -431,13 +432,14 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         try {
           let thumbCmd = `"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
           if (ext === 'webp') {
-            thumbCmd = `"${ffmpegPath}" -f image2 -c:v webp -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+            thumbCmd = `"${ffmpegPath}" -c:v webp -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
           }
           await runExec(thumbCmd, { timeout: 15000 });
         } catch(e) {
           console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
           try { fs.copyFileSync(framePath, thumbPath); } catch(err) {}
         }
+
 
 
         completedCount++;
