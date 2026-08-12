@@ -178,10 +178,11 @@ function buildFfmpegHeaders(httpHeaders = {}) {
     .map(([k, v]) => `${k}: ${v}`)
     .join('\r\n') + '\r\n';
 
-  // Windows cmd.exe / PowerShell safe escaping: double quotes, no bash $'...'
-  const escaped = headerStr.replace(/"/g, '\\"');
-  return `-headers "${escaped}"`;
+  // Escape literal CR & LF into \r\n characters so child_process.exec command stays on one line
+  const safeHeaders = headerStr.replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/"/g, '\\"');
+  return `-headers "${safeHeaders}"`;
 }
+
 
 
 // Main background processing function for a job
