@@ -334,7 +334,18 @@ export async function processExtractionJob(jobId, tempBaseDir) {
 
         const thumbFilename = `thumb_${frameNumStr}_scene.jpg`;
         const thumbPath = path.join(thumbnailsDir, thumbFilename);
-        await runExec(`"${ffmpegPath}" -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`, { timeout: 15000 });
+
+        try {
+          let thumbCmd = `"${ffmpegPath}" -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+          if (ext === 'webp') {
+            thumbCmd = `"${ffmpegPath}" -f image2 -c:v webp -i "${finalPath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+          }
+          await runExec(thumbCmd, { timeout: 15000 });
+        } catch(e) {
+          console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
+          try { fs.copyFileSync(finalPath, thumbPath); } catch(err) {}
+        }
+
 
         completedCount++;
         jobManager.updateJob(jobId, {
@@ -416,8 +427,18 @@ export async function processExtractionJob(jobId, tempBaseDir) {
         // Rename raw file to final name
         fs.renameSync(rawPath, framePath);
 
-        // Generate thumbnail from local file (fast)
-        await runExec(`"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`, { timeout: 15000 });
+        // Generate thumbnail from local file (fail-safe)
+        try {
+          let thumbCmd = `"${ffmpegPath}" -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+          if (ext === 'webp') {
+            thumbCmd = `"${ffmpegPath}" -f image2 -c:v webp -i "${framePath}" -vframes 1 -vf "scale=400:-2" -q:v 6 -y "${thumbPath}"`;
+          }
+          await runExec(thumbCmd, { timeout: 15000 });
+        } catch(e) {
+          console.warn(`[thumbnail] Fallback copy for frame ${frameNumStr}:`, e.message || e);
+          try { fs.copyFileSync(framePath, thumbPath); } catch(err) {}
+        }
+
 
         completedCount++;
         jobManager.updateJob(jobId, {
