@@ -163,6 +163,7 @@ async function resolveStreamUrl(youtubeUrl, jobDir) {
 
 /**
  * Build FFmpeg -headers argument string from yt-dlp http_headers
+ * Cross-platform compatible (Windows cmd.exe, PowerShell, and Linux/macOS)
  */
 function buildFfmpegHeaders(httpHeaders = {}) {
   const defaults = {
@@ -175,9 +176,13 @@ function buildFfmpegHeaders(httpHeaders = {}) {
   const merged = { ...defaults, ...httpHeaders };
   const headerStr = Object.entries(merged)
     .map(([k, v]) => `${k}: ${v}`)
-    .join('\r\n');
-  return `-headers $'${headerStr}\r\n'`;
+    .join('\r\n') + '\r\n';
+
+  // Windows cmd.exe / PowerShell safe escaping: double quotes, no bash $'...'
+  const escaped = headerStr.replace(/"/g, '\\"');
+  return `-headers "${escaped}"`;
 }
+
 
 // Main background processing function for a job
 export async function processExtractionJob(jobId, tempBaseDir) {
@@ -374,8 +379,9 @@ export async function processExtractionJob(jobId, tempBaseDir) {
       // Use 'not' trick: select frames nearest to each target timestamp using pts
       // Better: use select with round(t) approach — most reliable is pts-based select
       const selectFilter = scaleFilter
-        ? `${scaleFilter},select='${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')}',setpts=N/FRAME_RATE/TB`
-        : `select='${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')}',setpts=N/FRAME_RATE/TB`;
+        ? `${scaleFilter},select=${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')},setpts=N/FRAME_RATE/TB`
+        : `select=${timestamps.map(ts => `between(t\\,${(ts - 0.5).toFixed(3)}\\,${(ts + 0.5).toFixed(3)})`).join('+')},setpts=N/FRAME_RATE/TB`;
+
 
       const framePattern = path.join(framesDir, `raw_%04d.${ext}`);
       const ssArg = startSec > 0 ? `-ss ${startSec}` : '';
