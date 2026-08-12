@@ -59,10 +59,11 @@ async function startExpressServer() {
   const frontendDist = path.join(__dirname, 'frontend', 'dist');
   if (fs.existsSync(frontendDist)) {
     expressApp.use(express.static(frontendDist));
-    expressApp.get('*', (req, res) => {
+    expressApp.use((req, res) => {
       res.sendFile(path.join(frontendDist, 'index.html'));
     });
   }
+
 
   return new Promise((resolve, reject) => {
     const server = expressApp.listen(PORT, '127.0.0.1', () => {

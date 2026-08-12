@@ -1,6 +1,7 @@
 {
-  "name": "framex-monorepo",
+  "name": "framex",
   "version": "1.0.0",
+
   "private": true,
   "main": "electron-main.js",
   "type": "module",
