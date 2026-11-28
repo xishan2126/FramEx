@@ -47,9 +47,17 @@
     "frame-extractor",
     "youtube-frames",
     "video-reference",
-    "3d-modeling-reference"
+    "3d-modeling-reference",
+    "ffmpeg",
+    "cad-reference"
   ],
-  "author": "",
+  "description": "Web and desktop application that converts YouTube videos into downloadable reference frame packs for 3D modelers and animators.",
+  "homepage": "https://framexp.netlify.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xishan2126/FramEx.git"
+  },
+  "author": "Mohd Zeeshan",
   "license": "MIT",
   "devDependencies": {
     "electron": "^43.3.0",
