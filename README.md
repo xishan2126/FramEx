@@ -1,6 +1,10 @@
 # FrameEx — Reference Frame Extractor
 
-**FrameEx** is a high-performance web application designed for 3D modelers, animators, digital artists, and CAD researchers to extract crisp reference frames and scene cuts from any YouTube video.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-framexp.netlify.app-00C7B7?logo=netlify)](https://framexp.netlify.app)
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js)](https://nodejs.org/)
+
+**FrameEx** is a high-performance web and desktop application designed for 3D modelers, animators, digital artists, and CAD researchers to extract crisp reference frames and scene cuts from any YouTube video.
 
 ---
 
